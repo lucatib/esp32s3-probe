@@ -66,4 +66,8 @@ Richiede MSYS2 ucrt64 (`-Msys` per il percorso). Simulano il target: non sostitu
 
 ## Licenza
 
-Apache-2.0.
+MIT. Nel repository non ci sono file di terzi.
+
+- `src/dap.cpp`: la logica dei trasferimenti ricalca il firmware di riferimento CMSIS-DAP di Arm (Apache-2.0).
+- `src/jlink.cpp`: protocollo ricavato dai sorgenti di libjaylink (GPL), senza copiarne il codice.
+- Il binario compilato include Arduino-ESP32 (LGPL-2.1) ed ESP-IDF (Apache-2.0): conta se si distribuisce il `.bin`.
