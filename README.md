@@ -54,6 +54,7 @@ arm-none-eabi-gdb firmware.elf -ex "target extended-remote :3333"
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File host_test/run.ps1
+# su Linux o macOS: sh host_test/run.sh
 ```
 
 Richiede MSYS2 ucrt64 (`-Msys` per il percorso). Simulano il target: non sostituiscono la prova su scheda.

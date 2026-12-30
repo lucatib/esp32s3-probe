@@ -1,8 +1,17 @@
 // probe_sim.exe          -> prove dei due protocolli contro il target simulato
 // probe_sim.exe serve    -> sonda J-Link finta su 127.0.0.1, da usare con
 //                           OpenOCD (adapter serial 123456)
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+using SOCKET = int;
+constexpr SOCKET INVALID_SOCKET = -1;
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -356,8 +365,10 @@ bool net_write(void *, const uint8_t *buf, size_t n) {
 // Solo loopback: la risposta di discovery viene spedita di continuo, così
 // non serve ascoltare in rete.
 int serve() {
+#ifdef _WIN32
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
   sockaddr_in local{};
   local.sin_family = AF_INET;
   local.sin_port = htons(19020);
@@ -381,7 +392,7 @@ int serve() {
     // Pausa più lunga della finestra di libjaylink (20 ms), altrimenti la
     // sua ricerca non termina mai.
     timeval wait{0, 25000};
-    if (select(0, &set, nullptr, nullptr, &wait) > 0) break;
+    if (select((int)listener + 1, &set, nullptr, nullptr, &wait) > 0) break;
     sendto(udp, (const char *)adv, sizeof adv, 0, (sockaddr *)&local, sizeof local);
   }
   g_client = accept(listener, nullptr, nullptr);
