@@ -1,0 +1,69 @@
+# ESP32-S3 Probe
+
+Sonda di debug Wi-Fi su ESP32-S3 (DevKitC-1), per OpenOCD + GDB. **Non ancora provata su hardware.** Il modo J-Link è verificato con OpenOCD 0.11 contro un target simulato; il modo CMSIS-DAP solo con le prove in `host_test`.
+
+| Porta | Servizio |
+|---|---|
+| TCP 4441 | CMSIS-DAP (SWD completo, JTAG a sequenze) |
+| TCP/UDP 19020 | protocollo J-Link di libjaylink (SWD, JTAG, SWO) |
+| TCP 4442 | SWO grezzo a 2 Mbaud |
+
+Un client di debug alla volta. Nessuna autenticazione: solo reti fidate.
+
+## Collegamenti
+
+| GPIO | Segnale |
+|---|---|
+| 4 | SWCLK / TCK |
+| 5 | SWDIO / TMS |
+| 6 | TDI |
+| 7 | TDO |
+| 15 | nRESET |
+| 16 | nTRST |
+| 17 | SWO (ingresso) |
+
+Pin, VTref e velocità si cambiano in `include/config.h`.
+
+Traslatori a MOSFET (BSS138 con pull-up 10k): fronti lenti, partire da `adapter speed 500` e salire. TXS0108E: VCCA deve essere ≤ VCCB (VCCA 1,2–3,6 V), quindi con l'S3 a 3,3 V non copre insieme target a 1,8 V e a 5 V; con cavetti lunghi può oscillare.
+
+## Programmare un PIC18F (serie K40, LVP)
+
+Aprire `http://<IP della sonda>/`, caricare il file `.hex`. Collegamenti: PGC = GPIO 4, PGD = GPIO 5, MCLR = GPIO 15, GND; il PIC va alimentato a parte.
+
+Comandi, tempi e indirizzi seguono la specifica Microchip DS40001822A, ma **è provato solo contro un PIC simulato**: provare prima con un chip sacrificabile. Serve LVP attivo e VDD sufficiente per il bulk erase (sopra la soglia di brown-out, circa 2,7 V). EEPROM non scritta. PIC18F più vecchi e altre serie non supportati.
+
+## Uso
+
+```powershell
+pio run -t upload -t monitor
+```
+
+Wi-Fi: copiare `include/secrets.h.example` in `include/secrets.h`. Senza credenziali la sonda crea la rete `esp32s3-probe` (password `cambiami123`), IP 192.168.4.1.
+
+```powershell
+openocd -f openocd/cmsis-dap-tcp.cfg -f target/stm32f1x.cfg
+```
+
+```powershell
+arm-none-eabi-gdb firmware.elf -ex "target extended-remote :3333"
+```
+
+`cmsis-dap-tcp.cfg` richiede un OpenOCD recente; `jlink-tcp.cfg` usa il driver `jlink`: serve solo il seriale della sonda, l'indirizzo lo trova da sé.
+
+## Prove sul PC
+
+```powershell
+powershell -ExecutionPolicy Bypass -File host_test/run.ps1
+```
+
+Richiede MSYS2 ucrt64 (`-Msys` per il percorso). Simulano il target: non sostituiscono la prova su scheda.
+
+## Limiti
+
+- J-Link: compatibilità pensata per libjaylink/OpenOCD. Il software SEGGER non è un obiettivo.
+- SWO non disponibile via CMSIS-DAP TCP (OpenOCD non lo prevede): usare la porta 4442 o il modo J-Link.
+- Niente trace parallelo ETM. Debug dei PIC non previsto.
+
+## Licenza
+
+Apache-2.0.
