@@ -53,6 +53,7 @@ void set_halted() {
 }
 
 uint32_t core_read(uint32_t a) {
+  if (sim.pdid && a >= 0x100000 && a < 0x400000) return 0;  // LDROM e CONFIG: solo con l'ISP
   switch (a) {
     case 0xE000EDF0: return core.dhcsr | (1u << 16) | (sim.halted ? 1u << 17 : 0);
     case 0xE000EDF8: return core.dcrdr;
@@ -63,6 +64,7 @@ uint32_t core_read(uint32_t a) {
     case 0x50000000: return sim.pdid;
     case 0x50000100: return core.unlock == 3;
     case 0x5000C000: return core.ispcon;
+    case 0x5000C008: return core.ispdat;
     case 0x5000C010: return 0;
   }
   return byte_at(a) | byte_at(a + 1) << 8 | byte_at(a + 2) << 16 | (uint32_t)byte_at(a + 3) << 24;
@@ -70,6 +72,10 @@ uint32_t core_read(uint32_t a) {
 
 void isp_run() {
   uint32_t a = core.ispadr;
+  if (core.unlock == 3 && (core.ispcon & 1) && core.ispcmd == 0x00) {
+    core.ispdat = byte_at(a) | byte_at(a + 1) << 8 | byte_at(a + 2) << 16 | (uint32_t)byte_at(a + 3) << 24;
+    return;
+  }
   if (core.unlock != 3 || (core.ispcon & 9) != 9 || a >= 0x10000) {
     sim.flash_errors++;
     core.ispcon |= 0x40;

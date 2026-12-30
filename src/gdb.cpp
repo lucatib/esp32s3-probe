@@ -247,7 +247,7 @@ bool isp(uint32_t cmd, uint32_t addr, uint32_t data) {
   return false;
 }
 
-bool flash_unlock() {
+bool flash_unlock(bool writing = true) {
   if (chip == CHIP_F103) {
     if (read32(CR) & LOCK) {
       write32(KEYR, 0x45670123);
@@ -264,7 +264,7 @@ bool flash_unlock() {
   }
   write32(PWRCON, read32(PWRCON) | 1 << 2);  // oscillatore interno a 22 MHz
   write32(AHBCLK, read32(AHBCLK) | 1 << 2);  // clock dell'ISP
-  write32(ISPCON, ISPEN | APUEN | ISPFF);
+  write32(ISPCON, ISPEN | ISPFF | (writing ? (uint32_t)APUEN : 0u));
   return (read32(REGLOCK) & 1) && !failed;
 }
 
@@ -275,6 +275,25 @@ void flash_lock() {
     write32(ISPCON, 0);
     write32(REGLOCK, 0);
   }
+}
+
+// LDROM e CONFIG del NUC131 non sono nello spazio di memoria: si leggono con l'ISP.
+constexpr uint32_t LDROM = 0x00100000, LDROM_SIZE = 4096, CONFIG = 0x00300000, CONFIG_SIZE = 8;
+
+bool isp_region(uint32_t addr, uint32_t n) {
+  return chip == CHIP_NUC131 && ((addr >= LDROM && addr - LDROM + n <= LDROM_SIZE) ||
+                                 (addr >= CONFIG && addr - CONFIG + n <= CONFIG_SIZE));
+}
+
+bool isp_read(uint32_t addr, uint8_t *out, size_t n) {
+  bool ok = flash_unlock(false);
+  while (ok && n) {
+    ok = isp(0x00, addr & ~3u, 0);
+    uint32_t v = read32(ISPDAT);
+    for (unsigned i = addr & 3; i < 4 && n; i++, addr++, n--) *out++ = v >> (8 * i);
+  }
+  flash_lock();
+  return ok && !failed;
 }
 
 bool in_flash(uint32_t addr, uint32_t len) {
@@ -430,6 +449,10 @@ const char *memory_map() {
                   "<memory type=\"rom\" start=\"0x0\" length=\"0x%x\"/>"
                   "<memory type=\"rom\" start=\"0x1ffff000\" length=\"0x1000\"/>",
                   (unsigned)flash_size);
+  if (chip == CHIP_NUC131)
+    n += snprintf(xml + n, sizeof xml - n,
+                  "<memory type=\"rom\" start=\"0x100000\" length=\"0x1000\"/>"
+                  "<memory type=\"rom\" start=\"0x300000\" length=\"0x8\"/>");
   if (chip == CHIP_UNKNOWN)  // flash non programmabile, ma leggibile
     n += snprintf(xml + n, sizeof xml - n, "<memory type=\"rom\" start=\"0x0\" length=\"0x20000000\"/>");
   snprintf(xml + n, sizeof xml - n,
@@ -509,7 +532,10 @@ void packet() {
       if (*p == ',') p++;
       uint32_t n = number(p);
       if (n > sizeof data) n = sizeof data;
-      read_mem(addr, data, n);
+      if (!isp_region(addr, n))
+        read_mem(addr, data, n);
+      else if (!isp_read(addr, data, n))
+        return send("E01");
       return failed ? send("E01") : send(tohex(reply + 1, data, n) - reply - 1);
     }
     case 'M': {

@@ -67,6 +67,24 @@ La sonda riconosce da sola il chip in SWD:
 Watchpoint hardware non gestiti. Un chip con la flash protetta non si legge: la sonda non fa il
 "chip erase", che cancellerebbe il firmware originale. Provato con gdb 15.1 su target simulato, non su chip veri.
 
+## Dump della flash
+
+Senza `load`: ci si collega, si copia e ci si stacca. Il chip si ferma durante la lettura e poi riparte.
+
+```
+# GD32F103CBT6 (128 KB)
+arm-none-eabi-gdb -batch -ex "target extended-remote 192.168.4.1:3333" -ex "monitor info" \
+  -ex "dump binary memory flash.bin 0x08000000 0x08020000" -ex detach
+
+# NUC131 (64 KB; con 32 KB finire a 0x8000): APROM, bootloader e configurazione
+arm-none-eabi-gdb -batch -ex "target extended-remote 192.168.4.1:3333" -ex "monitor info" \
+  -ex "dump binary memory aprom.bin 0x0 0x10000" \
+  -ex "dump binary memory ldrom.bin 0x100000 0x101000" \
+  -ex "dump binary memory config.bin 0x300000 0x300008" -ex detach
+```
+
+Se la flash è protetta il dump non è valido (errore, oppure tutti 0xFF o 0x00): controllare il file.
+
 ## Prove sul PC
 
 ```powershell

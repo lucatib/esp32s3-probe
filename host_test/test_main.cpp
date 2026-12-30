@@ -488,6 +488,9 @@ void gdb_tests() {
   is("NUC flash letta", gdb("m0,8"), "1122334455ffffff");
   is("NUC pagina cancellata", gdb("m200,1"), "ff");
   check("NUC senza errori", le32(sim.flash_errors), le32(0));
+  for (int i = 0; i < 4; i++) sim.bytes[0x100000 + i] = 0xA0 + i, sim.bytes[0x300000 + i] = 0xB0 + i;
+  is("NUC legge LDROM", gdb("m100001,3"), "a1a2a3");
+  is("NUC legge CONFIG", gdb("m300000,4"), "b0b1b2b3");
   gdb("D");
 
   sim_reset();
