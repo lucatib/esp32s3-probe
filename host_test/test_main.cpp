@@ -1,6 +1,7 @@
 // probe_sim.exe          -> prove dei due protocolli contro il target simulato
 // probe_sim.exe serve    -> sonda J-Link finta su 127.0.0.1, da usare con
 //                           OpenOCD (adapter serial 123456)
+// probe_sim.exe serve-dap  -> sonda CMSIS-DAP finta su 127.0.0.1:4441
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -374,6 +375,46 @@ bool net_write(void *, const uint8_t *buf, size_t n) {
   return n == 0 || send(g_client, (const char *)buf, (int)n, 0) == (int)n;
 }
 
+// Come serve_dap() in src/main.cpp: "DAP\0", lunghezza (LE), tipo, riservato.
+int serve_cmsis_dap() {
+#ifdef _WIN32
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_port = htons(4441);
+  local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (bind(listener, (sockaddr *)&local, sizeof local) || listen(listener, 1)) {
+    puts("porta 4441 occupata");
+    return 1;
+  }
+  sim_reset();
+  puts("in ascolto");
+  fflush(stdout);
+  g_client = accept(listener, nullptr, nullptr);
+  dap_reset("123456");
+  static uint8_t request[4096], response[8 + DAP_PACKET_SIZE];
+  unsigned commands = 0;
+  uint8_t h[8];
+  while (net_read(nullptr, h, sizeof h)) {
+    size_t len = h[4] | h[5] << 8;
+    if (memcmp(h, "DAP", 4) || h[6] != 0x01 || len > sizeof request || !net_read(nullptr, request, len)) break;
+    size_t n = dap_process(request, len, response + 8, DAP_PACKET_SIZE);
+    commands++;
+    if (!n) continue;
+    memcpy(response, "DAP", 4);
+    response[4] = n & 0xFF;
+    response[5] = n >> 8;
+    response[6] = 0x02;
+    response[7] = 0;
+    if (!net_write(nullptr, response, n + 8)) break;
+  }
+  printf("chiuso dopo %u comandi, errori di protocollo SWD: %d\n", commands, sim.protocol_errors);
+  return 0;
+}
+
 // Solo loopback: la risposta di discovery viene spedita di continuo, così
 // non serve ascoltare in rete.
 int serve() {
@@ -422,6 +463,7 @@ int serve() {
 
 int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "serve")) return serve();
+  if (argc > 1 && !strcmp(argv[1], "serve-dap")) return serve_cmsis_dap();
   dap_tests();
   jlink_tests();
   pic_tests();
