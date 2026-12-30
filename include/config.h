@@ -36,6 +36,8 @@
 #define DEFAULT_CLOCK_HZ 500000  // prudente per i traslatori a MOSFET
 #define SWO_RAW_BAUD 2000000     // SWO grezzo su TCP 4442
 
+#define GDB_TCP_PORT 3333      // server GDB interno (GD32F103)
+#define GDB_CLOCK_HZ 1000000
 #define DAP_TCP_PORT 4441
 #define SWO_TCP_PORT 4442
 #define JLINK_PORT 19020  // TCP e UDP (discovery)

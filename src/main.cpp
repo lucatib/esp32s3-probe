@@ -1,4 +1,4 @@
-// Sonda Wi-Fi: CMSIS-DAP (TCP 4441), protocollo J-Link (TCP/UDP 19020),
+// Sonda Wi-Fi: server GDB (TCP 3333), CMSIS-DAP (TCP 4441), protocollo J-Link (TCP/UDP 19020),
 // SWO grezzo (TCP 4442). Un solo client di debug alla volta.
 #include <Arduino.h>
 #include <WebServer.h>
@@ -7,18 +7,20 @@
 
 #include "config.h"
 #include "dap.h"
+#include "gdb.h"
 #include "jlink.h"
 #include "pic18.h"
 #include "probe_io.h"
 
 namespace {
 
+WiFiServer gdb_server(GDB_TCP_PORT);
 WiFiServer dap_server(DAP_TCP_PORT);
 WiFiServer jlink_server(JLINK_PORT);
 WiFiServer swo_server(SWO_TCP_PORT);
 WiFiUDP discovery;
 
-enum Mode { IDLE, DAP, JLINK };
+enum Mode { IDLE, DAP, JLINK, GDB };
 Mode mode = IDLE;
 WiFiClient client;
 WiFiClient swo_client;
@@ -53,6 +55,7 @@ bool write_all(void *, const uint8_t *buf, size_t n) {
 }
 
 const JlinkStream stream{nullptr, read_exact, write_all};
+const GdbOut gdb_out{nullptr, [](void *, const char *d, size_t n) { client.write((const uint8_t *)d, n); }};
 
 void uart_start(uint32_t baud) {
   if (swo_open) Serial1.end();
@@ -68,6 +71,7 @@ void uart_stop() {
 
 void drop_client() {
   if (mode == IDLE) return;
+  if (mode == GDB) gdb_detach();
   client.stop();
   mode = IDLE;
   if (swo_by_jlink) plat_swo_stop();
@@ -92,9 +96,14 @@ void accept_client(WiFiServer &server, Mode wanted) {
   client.setNoDelay(true);
   mode = wanted;
   last_activity = millis();
-  Serial.printf("client %s: %s\n", wanted == DAP ? "CMSIS-DAP" : "J-Link",
+  Serial.printf("client %s: %s\n", wanted == DAP ? "CMSIS-DAP" : wanted == GDB ? "GDB" : "J-Link",
                 client.remoteIP().toString().c_str());
-  if (wanted == DAP) {
+  if (wanted == GDB) {
+    if (!gdb_attach(gdb_out, GDB_CLOCK_HZ)) {
+      Serial.println("GDB: nessun target in SWD");
+      drop_client();
+    }
+  } else if (wanted == DAP) {
     dap_reset(serial_text);
   } else {
     jlink_reset();
@@ -259,6 +268,7 @@ void setup() {
   WiFi.macAddress(mac);
   serial_number = (uint32_t)mac[3] << 16 | (uint32_t)mac[4] << 8 | mac[5];
   snprintf(serial_text, sizeof serial_text, "%u", (unsigned)serial_number);
+  gdb_server.begin();
   dap_server.begin();
   jlink_server.begin();
   swo_server.begin();
@@ -270,12 +280,26 @@ void setup() {
 }
 
 void loop() {
+  accept_client(gdb_server, GDB);
   accept_client(dap_server, DAP);
   accept_client(jlink_server, JLINK);
   serve_discovery();
   serve_swo_raw();
   web.handleClient();
-  if (mode != IDLE) {
+  if (mode == GDB) {
+    static uint8_t chunk[1024];
+    int avail = client.available();
+    if (avail > 0) {
+      int n = client.read(chunk, min((size_t)avail, sizeof chunk));
+      if (n > 0) gdb_feed(chunk, n);
+      last_activity = millis();
+      if (gdb_closed()) drop_client();
+      return;
+    }
+    gdb_poll();
+    if (gdb_running()) last_activity = millis();
+    if (!client.connected()) drop_client();
+  } else if (mode != IDLE) {
     if (client.available()) {
       last_activity = millis();
       bool ok = mode == DAP ? serve_dap() : jlink_command(stream);

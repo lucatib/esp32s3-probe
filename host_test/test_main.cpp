@@ -2,6 +2,7 @@
 // probe_sim.exe serve    -> sonda J-Link finta su 127.0.0.1, da usare con
 //                           OpenOCD (adapter serial 123456)
 // probe_sim.exe serve-dap  -> sonda CMSIS-DAP finta su 127.0.0.1:4441
+// probe_sim.exe serve-gdb [nuc] -> server GDB su 127.0.0.1:3333, GD32F103 o NUC131 finto
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -23,6 +24,7 @@ constexpr SOCKET INVALID_SOCKET = -1;
 #include <vector>
 
 #include "dap.h"
+#include "gdb.h"
 #include "jlink.h"
 #include "pic18.h"
 #include "probe_io.h"
@@ -415,6 +417,131 @@ int serve_cmsis_dap() {
   return 0;
 }
 
+std::string gdb_text;
+void gdb_collect(void *, const char *d, size_t n) { gdb_text.append(d, n); }
+
+// Manda un pacchetto e restituisce il contenuto della risposta.
+std::string gdb(const std::string &body) {
+  uint8_t sum = 0;
+  for (char c : body) sum += c;
+  char tail[4];
+  snprintf(tail, sizeof tail, "#%02x", sum);
+  std::string p = "$" + body + tail;
+  gdb_text.clear();
+  gdb_feed((const uint8_t *)p.data(), p.size());
+  size_t a = gdb_text.find('$'), b = gdb_text.rfind('#');
+  return a == std::string::npos ? "" : gdb_text.substr(a + 1, b - a - 1);
+}
+
+void gdb_tests() {
+  auto is = [](const char *name, const std::string &got, const std::string &want) {
+    check(name, Bytes(got.begin(), got.end()), Bytes(want.begin(), want.end()));
+  };
+  sim_reset();
+  sim.cortex = true;
+  GdbOut out{nullptr, gdb_collect};
+  check("GDB attach", {gdb_attach(out, 1000000), sim.halted}, {1, 1});
+  check("GDB memory map", {gdb("qXfer:memory-map:read::0,800").find("length=\"0x10000\"") != std::string::npos}, {1});
+  is("GDB scrive RAM", gdb("M20000001,6:010203040506"), "OK");
+  is("GDB legge RAM", gdb("m20000000,8"), "0001020304050600");
+  is("GDB scrive registro", gdb("P0=78563412"), "OK");
+  is("GDB legge registro", gdb("p0"), "78563412");
+  check("GDB tutti i registri", le32(gdb("g").size()), le32(17 * 8));
+  sim.bytes[0x08000000] = 0;  // deve sparire con la cancellazione
+  is("GDB cancella", gdb("vFlashErase:08000000,00000800"), "OK");
+  is("GDB flash 1", gdb(std::string("vFlashWrite:8000000:") + "\x11\x22\x33"), "OK");
+  is("GDB flash 2", gdb(std::string("vFlashWrite:8000003:") + "\x44}\x03" + "\x55"), "OK");
+  is("GDB flash fine", gdb("vFlashDone"), "OK");
+  is("GDB flash letta", gdb("m8000000,8"), "11223344" "2355ffff");
+  check("GDB flash senza errori", le32(sim.flash_errors), le32(0));
+  is("GDB fuori dalla flash", gdb("vFlashErase:08010000,400"), "E01");
+  is("GDB breakpoint", gdb("Z1,8000002,2"), "OK");
+  is("GDB continue", gdb("c"), "");
+  gdb_text.clear();
+  gdb_poll();
+  is("GDB arresto", gdb_text, "$S05#b8");
+  is("GDB pc sul breakpoint", gdb("pf"), "02000008");
+  is("GDB step", gdb("s"), "S05");
+  is("GDB toglie breakpoint", gdb("z1,8000002,2"), "OK");
+  gdb("c");
+  gdb_text.clear();
+  gdb_poll();
+  check("GDB in esecuzione", {gdb_running(), gdb_text.empty()}, {1, 1});
+  const uint8_t brk = 3;
+  gdb_feed(&brk, 1);
+  is("GDB ctrl-c", gdb_text, "$S02#b5");
+  is("GDB detach", gdb("D"), "OK");
+  check("GDB riparte", {gdb_closed(), sim.halted}, {1, 0});
+
+  sim_reset();
+  sim.cortex = true;
+  sim.pdid = 0x10013100;  // NUC131LD2AE, 64 KB
+  check("NUC attach", {gdb_attach(out, 1000000)}, {1});
+  std::string map = gdb("qXfer:memory-map:read::0,800");
+  check("NUC memory map", {map.find("start=\"0x0\" length=\"0x10000\"") != std::string::npos,
+                           map.find(">0x200<") != std::string::npos}, {1, 1});
+  sim.bytes[0x200] = 0;
+  is("NUC cancella", gdb("vFlashErase:00000000,00000400"), "OK");
+  is("NUC flash 1", gdb(std::string("vFlashWrite:0:") + "\x11\x22\x33"), "OK");
+  is("NUC flash 2", gdb(std::string("vFlashWrite:3:") + "\x44\x55"), "OK");
+  is("NUC flash fine", gdb("vFlashDone"), "OK");
+  is("NUC flash letta", gdb("m0,8"), "1122334455ffffff");
+  is("NUC pagina cancellata", gdb("m200,1"), "ff");
+  check("NUC senza errori", le32(sim.flash_errors), le32(0));
+  gdb("D");
+
+  sim_reset();
+  sim.cortex = true;
+  sim.pdid = 0x12345678;  // M0 non riconosciuto: debug sì, flash no
+  check("M0 ignoto attach", {gdb_attach(out, 1000000)}, {1});
+  is("M0 ignoto flash", gdb("vFlashErase:00000000,00000200"), "E01");
+  gdb("D");
+}
+
+// Come il server in src/main.cpp, su 127.0.0.1:3333, per provare con gdb.
+int serve_gdb(bool nuc) {
+#ifdef _WIN32
+  WSADATA wsa;
+  WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_port = htons(3333);
+  local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+#ifndef _WIN32
+  int reuse = 1;  // si può rilanciare subito dopo una prova
+  setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof reuse);
+#endif
+  if (bind(listener, (sockaddr *)&local, sizeof local) || listen(listener, 1)) {
+    puts("porta 3333 occupata");
+    return 1;
+  }
+  sim_reset();
+  sim.cortex = true;
+  if (nuc) sim.pdid = 0x10013100;
+  puts("in ascolto");
+  fflush(stdout);
+  g_client = accept(listener, nullptr, nullptr);
+  GdbOut out{nullptr, [](void *, const char *d, size_t n) { net_write(nullptr, (const uint8_t *)d, n); }};
+  if (!gdb_attach(out, 1000000)) return 1;
+  uint8_t buf[1024];
+  while (!gdb_closed()) {
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(g_client, &set);
+    timeval wait{0, 10000};
+    if (select((int)g_client + 1, &set, nullptr, nullptr, &wait) > 0) {
+      int r = recv(g_client, (char *)buf, sizeof buf, 0);
+      if (r <= 0) break;
+      gdb_feed(buf, r);
+    }
+    gdb_poll();
+  }
+  printf("chiuso, errori flash: %d\n", sim.flash_errors);
+  return 0;
+}
+
 // Solo loopback: la risposta di discovery viene spedita di continuo, così
 // non serve ascoltare in rete.
 int serve() {
@@ -464,9 +591,11 @@ int serve() {
 int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "serve")) return serve();
   if (argc > 1 && !strcmp(argv[1], "serve-dap")) return serve_cmsis_dap();
+  if (argc > 1 && !strcmp(argv[1], "serve-gdb")) return serve_gdb(argc > 2 && !strcmp(argv[2], "nuc"));
   dap_tests();
   jlink_tests();
   pic_tests();
+  gdb_tests();
   printf("%d controlli, %d falliti\n", checks, failures);
   return failures != 0;
 }

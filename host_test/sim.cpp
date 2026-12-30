@@ -33,12 +33,129 @@ bool is_ap() { return w.request & 2; }  // bit dopo lo start
 bool is_read() { return w.request & 4; }
 int reg_addr() { return ((w.request >> 3) & 3) * 4; }
 
+// ---- Cortex-M3: memoria a byte, registri di debug, FPB e FPEC
+struct Core {
+  uint32_t cr = 0x80, ar = 0, sr = 0, dcrdr = 0, dhcsr = 0, comp[6] = {0};
+  int keys = 0;
+  uint32_t ispcon = 0, ispadr = 0, ispdat = 0, ispcmd = 0;
+  int unlock = 0;  // 3 = registri protetti aperti
+} core;
+
+uint8_t byte_at(uint32_t a) {
+  auto it = sim.bytes.find(a);
+  if (it != sim.bytes.end()) return it->second;
+  if (sim.pdid) return a < 0x10000 ? 0xFF : 0;
+  return a - 0x08000000u < 0x80000 ? 0xFF : 0;
+}
+
+void set_halted() {
+  sim.halted = true;
+}
+
+uint32_t core_read(uint32_t a) {
+  switch (a) {
+    case 0xE000EDF0: return core.dhcsr | (1u << 16) | (sim.halted ? 1u << 17 : 0);
+    case 0xE000EDF8: return core.dcrdr;
+    case 0x4002200C: return core.sr;
+    case 0x40022010: return core.cr;
+    case 0x1FFFF7E0: return 64;  // KB di flash
+    case 0xE000ED00: return sim.pdid ? 0x410CC200u : 0x412FC231u;
+    case 0x50000000: return sim.pdid;
+    case 0x50000100: return core.unlock == 3;
+    case 0x5000C000: return core.ispcon;
+    case 0x5000C010: return 0;
+  }
+  return byte_at(a) | byte_at(a + 1) << 8 | byte_at(a + 2) << 16 | (uint32_t)byte_at(a + 3) << 24;
+}
+
+void isp_run() {
+  uint32_t a = core.ispadr;
+  if (core.unlock != 3 || (core.ispcon & 9) != 9 || a >= 0x10000) {
+    sim.flash_errors++;
+    core.ispcon |= 0x40;
+  } else if (core.ispcmd == 0x22) {
+    sim.bytes.erase(sim.bytes.lower_bound(a & ~511u), sim.bytes.lower_bound((a & ~511u) + 512));
+  } else if (core.ispcmd == 0x21) {
+    for (int i = 0; i < 4; i++)
+      if (byte_at(a + i) != 0xFF) sim.flash_errors++;
+    for (int i = 0; i < 4; i++) sim.bytes[a + i] = core.ispdat >> (8 * i);
+  }
+}
+
+void core_write(uint32_t a, uint32_t v, int size) {
+  if (sim.pdid && size == 4) switch (a) {
+      case 0x50000100:
+        core.unlock = v == 0x59 ? 1 : core.unlock == 1 && v == 0x16 ? 2 : core.unlock == 2 && v == 0x88 ? 3 : 0;
+        return;
+      case 0x5000C000: core.ispcon = v & ~0x40u; return;
+      case 0x5000C004: core.ispadr = v; return;
+      case 0x5000C008: core.ispdat = v; return;
+      case 0x5000C00C: core.ispcmd = v; return;
+      case 0x5000C010:
+        if (v & 1) isp_run();
+        return;
+    }
+  if (a - 0x08000000u < 0x80000) {  // solo mezze parole, con PG
+    bool erased = byte_at(a) == 0xFF && byte_at(a + 1) == 0xFF;
+    if (size != 2 || !(core.cr & 1) || !erased) {
+      sim.flash_errors++;
+      core.sr |= 4;
+      return;
+    }
+  }
+  if (size == 4) switch (a) {
+      case 0xE000EDF0:
+        if (v >> 16 != 0xA05F) return;
+        core.dhcsr = v & 0xF;
+        if (v & 2) return set_halted();
+        if (v & 4) {
+          sim.regs[15] += 2;
+          return set_halted();
+        }
+        sim.halted = false;
+        for (uint32_t c : core.comp)  // si ferma subito sul primo breakpoint
+          if (c & 1) {
+            sim.regs[15] = (c & 0x1FFFFFFC) | (c >> 31 ? 2 : 0);
+            set_halted();
+            return;
+          }
+        return;
+      case 0xE000EDF4:
+        if (v & 0x10000) sim.regs[v & 31] = core.dcrdr;
+        else core.dcrdr = sim.regs[v & 31];
+        return;
+      case 0xE000EDF8: core.dcrdr = v; return;
+      case 0x40022004:
+        core.keys = v == 0x45670123 ? 1 : core.keys == 1 && v == 0xCDEF89AB ? 2 : 0;
+        if (core.keys == 2) core.cr &= ~0x80u;
+        return;
+      case 0x4002200C: core.sr &= ~v; return;
+      case 0x40022014: core.ar = v; return;
+      case 0x40022010:
+        if (core.cr & 0x80) return;  // bloccata
+        core.cr = v;
+        if (v & 0x40) {
+          uint32_t from = v & 4 ? 0x08000000 : core.ar, to = v & 4 ? 0x08080000 : core.ar + 1024;
+          sim.bytes.erase(sim.bytes.lower_bound(from), sim.bytes.lower_bound(to));
+        }
+        return;
+    }
+  if (a >= 0xE0002008 && a < 0xE0002020) core.comp[(a - 0xE0002008) / 4] = v;
+  for (int i = 0; i < size; i++) sim.bytes[a + i] = v >> (8 * i);
+}
+
 uint32_t ap_read() {
   int bank = (dp.select >> 4) & 0xF;
   int addr = reg_addr();
   if (bank == 0xF) return addr == 0xC ? 0x24770011u : addr == 0x8 ? 0xE00FF003u : 0;
   if (addr == 0x0) return dp.csw;
   if (addr == 0x4) return dp.tar;
+  if (addr == 0xC && sim.cortex) {
+    int size = 1 << (dp.csw & 7);
+    uint32_t v = core_read(dp.tar & ~3u);
+    if (dp.csw & 0x10) dp.tar += size;
+    return v;
+  }
   if (addr == 0xC) {
     uint32_t v = sim.mem[(dp.tar / 4) % 64];
     dp.tar += 4;
@@ -52,7 +169,11 @@ void ap_write(uint32_t v) {
   if (((dp.select >> 4) & 0xF) != 0) return;
   if (addr == 0x0) dp.csw = v;
   if (addr == 0x4) dp.tar = v;
-  if (addr == 0xC) {
+  if (addr == 0xC && sim.cortex) {
+    int size = 1 << (dp.csw & 7);
+    core_write(dp.tar, v >> 8 * (dp.tar & 3), size);
+    if (dp.csw & 0x10) dp.tar += size;
+  } else if (addr == 0xC) {
     sim.mem[(dp.tar / 4) % 64] = v;
     dp.tar += 4;
   }
@@ -221,6 +342,7 @@ void sim_reset() {
   sim = Sim();
   w = Wire();
   dp = Dp();
+  core = Core();
 }
 
 void io_set_clock(uint32_t) {}

@@ -50,6 +50,23 @@ arm-none-eabi-gdb firmware.elf -ex "target extended-remote :3333"
 
 `cmsis-dap-tcp.cfg` richiede un OpenOCD recente; `jlink-tcp.cfg` usa il driver `jlink`: serve solo il seriale della sonda, l'indirizzo lo trova da sé.
 
+## GDB diretto (senza OpenOCD)
+
+```
+arm-none-eabi-gdb firmware.elf -ex "target extended-remote 192.168.4.1:3333" -ex load
+```
+
+La sonda riconosce da sola il chip in SWD:
+
+| Chip | Flash | Breakpoint hardware |
+|---|---|---|
+| GD32F103 / STM32F103 | programmabile | 6 |
+| Nuvoton NUC131 | programmabile (solo APROM) | 4 |
+
+`monitor info` mostra il chip riconosciuto, `monitor reset` riavvia e ferma, `monitor erase` cancella la flash.
+Watchpoint hardware non gestiti. Un chip con la flash protetta non si legge: la sonda non fa il
+"chip erase", che cancellerebbe il firmware originale. Provato con gdb 15.1 su target simulato, non su chip veri.
+
 ## Prove sul PC
 
 ```powershell
