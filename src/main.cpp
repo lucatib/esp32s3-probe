@@ -163,7 +163,7 @@ bool pic_file;
 const char PAGE[] =
     "<meta charset=utf-8><h3>Programmatore PIC18F</h3>"
     "<form method=post action=/program enctype=multipart/form-data>"
-    "<select name=fam><option value=q43>Q43 / Q83 / Q84<option value=q10>Q10<option value=k40>K40</select> "
+    "<select name=fam><option value=q10>Q10<option value=q43>Q43 / Q83 / Q84<option value=k40>K40</select> "
     "<input type=file name=hex accept=.hex> <button>Cancella e programma</button></form>"
     "<p><a href=/id>Leggi ID</a>";
 
@@ -180,9 +180,9 @@ void web_setup() {
       [] {
         const char *r = !pic_file ? "ERRORE: nessun file"
                         : mode != IDLE ? "ERRORE: debug in corso"
-                                       : pic_program(web.arg("fam") == "q10"   ? PIC_Q10
+                                       : pic_program(web.arg("fam") == "q43"   ? PIC_Q43
                                        : web.arg("fam") == "k40" ? PIC_K40
-                                                                 : PIC_Q43);
+                                                                 : PIC_Q10);
         pic_file = false;
         web.send(200, "text/plain; charset=utf-8", r);
       },
