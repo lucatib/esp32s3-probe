@@ -10,4 +10,6 @@ enum PicFamily { PIC_Q43, PIC_Q10, PIC_K40 };  // PIC_Q43 vale anche per Q83/Q84
 void pic_hex_begin();
 void pic_hex_feed(const char *data, size_t n);
 const char *pic_program(PicFamily family);  // cancella, scrive e verifica; "OK ..." o "ERRORE ..."
+// HEX con solo EEPROM: scrive quella senza cancellare il chip.
+const char *pic_read_eeprom(PicFamily family);  // 1024 byte in Intel HEX; nullptr = nessun chip
 uint16_t pic_device_id();   // 0 o 0xFFFF = nessun chip

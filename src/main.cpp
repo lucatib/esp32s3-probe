@@ -164,8 +164,13 @@ const char PAGE[] =
     "<meta charset=utf-8><h3>Programmatore PIC18F</h3>"
     "<form method=post action=/program enctype=multipart/form-data>"
     "<select name=fam><option value=q10>Q10<option value=q43>Q43 / Q83 / Q84<option value=k40>K40</select> "
-    "<input type=file name=hex accept=.hex> <button>Cancella e programma</button></form>"
+    "<input type=file name=hex accept=.hex> <button>Programma</button> "
+    "<button formaction=/eeprom formmethod=get>Leggi EEPROM</button></form>"
     "<p><a href=/id>Leggi ID</a>";
+
+PicFamily web_family() {
+  return web.arg("fam") == "q43" ? PIC_Q43 : web.arg("fam") == "k40" ? PIC_K40 : PIC_Q10;
+}
 
 void web_setup() {
   web.on("/", [] { web.send(200, "text/html", PAGE); });
@@ -175,14 +180,19 @@ void web_setup() {
     snprintf(t, sizeof t, "ID 0x%04X", pic_device_id());
     web.send(200, "text/plain", t);
   });
+  web.on("/eeprom", [] {
+    if (mode != IDLE) return web.send(409, "text/plain", "debug in corso");
+    const char *hex = pic_read_eeprom(web_family());
+    if (!hex) return web.send(500, "text/plain", "ERRORE: nessun PIC risponde");
+    web.sendHeader("Content-Disposition", "attachment; filename=eeprom.hex");
+    web.send(200, "text/plain", hex);
+  });
   web.on(
       "/program", HTTP_POST,
       [] {
         const char *r = !pic_file ? "ERRORE: nessun file"
                         : mode != IDLE ? "ERRORE: debug in corso"
-                                       : pic_program(web.arg("fam") == "q43"   ? PIC_Q43
-                                       : web.arg("fam") == "k40" ? PIC_K40
-                                                                 : PIC_Q10);
+                                       : pic_program(web_family());
         pic_file = false;
         web.send(200, "text/plain; charset=utf-8", r);
       },

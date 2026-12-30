@@ -11,13 +11,17 @@ enum : uint8_t { LOAD_PC = 0x80, LOAD_DATA = 0x00, PROGRAM = 0xE0, PROGRAM_Q = 0
 
 constexpr uint32_t FLASH_MAX = 128 * 1024;
 constexpr uint32_t ID_BASE = 0x200000, CFG_BASE = 0x300000, DEVID = 0x3FFFFE;
+constexpr uint32_t EE_SIZE = 1024, EE_K = 0x310000, EE_Q = 0x380000;  // K40 e Q10, Q43
 
 uint8_t flash[FLASH_MAX], ids[256], cfg[35];
+uint8_t eeprom[EE_SIZE];
+bool ee_set[EE_SIZE], has_other;  // has_other: il HEX ha flash, ID o config
+uint32_t ee_base;                // 0 = il HEX non ha EEPROM
 uint32_t flash_end, upper;
 char line[600], message[96];
 size_t line_len;
 const char *hex_error;
-bool hex_done, has_eeprom;
+bool hex_done;
 
 void send_bits(uint32_t value, int n) {  // MSB per primo, latch sul fronte di discesa
   io_dio_dir(true);
@@ -97,6 +101,29 @@ bool area(bool direct, uint32_t base, const uint8_t *data, uint32_t size, uint32
   return true;
 }
 
+// La EEPROM non viene cancellata: scrive anche gli 0xFF, ma solo se il byte è diverso.
+bool write_eeprom(bool direct) {
+  for (uint32_t i = 0; i < EE_SIZE; i++) {
+    if (!ee_set[i] || (read_word(ee_base + i) & 0xFF) == eeprom[i]) continue;
+    write_word(direct, ee_base + i, eeprom[i], 12000);
+    if ((read_word(ee_base + i) & 0xFF) != eeprom[i]) {
+      snprintf(message, sizeof message, "ERRORE verifica EEPROM a 0x%06X", (unsigned)(ee_base + i));
+      return false;
+    }
+  }
+  return true;
+}
+
+char *put_record(char *p, uint16_t addr, uint8_t type, const uint8_t *data, uint8_t n) {
+  uint8_t sum = n + (addr >> 8) + addr + type;
+  p += sprintf(p, ":%02X%04X%02X", n, addr, type);
+  for (int i = 0; i < n; i++) {
+    sum += data[i];
+    p += sprintf(p, "%02X", data[i]);
+  }
+  return p + sprintf(p, "%02X\n", (uint8_t)-sum);
+}
+
 int nibble(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   c |= 0x20;
@@ -129,6 +156,8 @@ void record() {
   uint32_t addr = upper + (b[1] << 8 | b[2]);
   for (int i = 0; i < b[0]; i++, addr++) {
     uint8_t v = b[4 + i];
+    bool ee = addr - EE_K < EE_SIZE || addr - EE_Q < EE_SIZE;
+    if (!ee) has_other = true;
     if (addr < FLASH_MAX) {
       flash[addr] = v;
       if (addr >= flash_end) flash_end = addr + 1;
@@ -136,8 +165,12 @@ void record() {
       ids[addr - ID_BASE] = v;
     } else if (addr - CFG_BASE < sizeof cfg) {
       cfg[addr - CFG_BASE] = v;
-    } else if (addr - 0x310000 < 0x400 || addr - 0x380000 < 0x400) {  // K40, Q
-      has_eeprom = true;
+    } else if (ee) {
+      uint32_t base = addr - EE_K < EE_SIZE ? EE_K : EE_Q;
+      if (ee_base && ee_base != base) hex_error = "EEPROM a due indirizzi diversi";
+      ee_base = base;
+      eeprom[addr - base] = v;
+      ee_set[addr - base] = true;
     } else {
       hex_error = "indirizzo fuori dalla memoria del PIC18";
     }
@@ -153,7 +186,9 @@ void pic_hex_begin() {
   flash_end = upper = 0;
   line_len = 0;
   hex_error = nullptr;
-  hex_done = has_eeprom = false;
+  hex_done = has_other = false;
+  memset(ee_set, 0, sizeof ee_set);
+  ee_base = 0;
 }
 
 void pic_hex_feed(const char *data, size_t n) {
@@ -176,6 +211,26 @@ uint16_t pic_device_id() {
   return id;
 }
 
+const char *pic_read_eeprom(PicFamily family) {
+  static char hex[3000];
+  uint32_t base = family == PIC_Q43 ? EE_Q : EE_K;
+  enter();
+  uint16_t id = read_word(DEVID);
+  if (id == 0 || id == 0xFFFF) {
+    leave();
+    return nullptr;
+  }
+  uint8_t d[16] = {0, (uint8_t)(base >> 16)};
+  char *p = put_record(hex, 0, 4, d, 2);
+  for (uint32_t a = 0; a < EE_SIZE; a += sizeof d) {
+    for (size_t i = 0; i < sizeof d; i++) d[i] = read_word(base + a + i);
+    p = put_record(p, a, 0, d, sizeof d);
+  }
+  put_record(p, 0, 1, d, 0);
+  leave();
+  return hex;
+}
+
 const char *pic_program(PicFamily family) {
   if (!hex_error && line_len) record();  // ultima riga senza a capo
   line_len = 0;
@@ -186,28 +241,36 @@ const char *pic_program(PicFamily family) {
   bool q43 = family == PIC_Q43, k40 = family == PIC_K40, direct = !k40;
   for (size_t i = 12; !q43 && i < sizeof cfg; i++)
     if (cfg[i] != 0xFF) return "ERRORE: configurazione da Q43/Q83/Q84";
+  if (ee_base && ee_base != (q43 ? EE_Q : EE_K)) return "ERRORE: EEPROM di un'altra serie";
+  bool only_ee = ee_base && !has_other;  // niente bulk erase: le altre aree restano
   enter();
   uint16_t id = read_word(DEVID);
   if (id == 0 || id == 0xFFFF) {  // non cancellare senza un chip che risponde
     leave();
     return "ERRORE: nessun PIC risponde";
   }
-  command(LOAD_PC);
-  payload(CFG_BASE);  // K40 e Q10: da qui il bulk erase prende flash, ID e config
-  command(BULK_ERASE);
-  if (q43) payload(0x0E);  // flash, ID, config; la EEPROM resta
-  io_delay_us(80000);  // il più lento è il Q10: 75 ms
+  if (!only_ee) {
+    command(LOAD_PC);
+    payload(CFG_BASE);  // K40 e Q10: da qui il bulk erase prende flash, ID e config
+    command(BULK_ERASE);
+    if (q43) payload(0x0E);  // flash, ID, config; la EEPROM resta
+    io_delay_us(80000);  // il più lento è il Q10: 75 ms
+  }
   uint32_t size = (flash_end + 1) & ~1u;
   uint32_t flash_wait = k40 ? 3000 : 100, id_wait = k40 ? 12000 : 100, cfg_step = q43 ? 1 : 2;
   uint32_t cfg_size = q43 ? sizeof cfg : 12;
   // La configurazione va per ultima: potrebbe attivare la protezione lettura.
   bool ok = area(direct, 0, flash, size, 2, flash_wait, false) && area(direct, 0, flash, size, 2, 0, true) &&
+            write_eeprom(direct) &&
             area(direct, ID_BASE, ids, sizeof ids, 2, id_wait, false) && area(direct, ID_BASE, ids, sizeof ids, 2, 0, true) &&
             area(direct, CFG_BASE, cfg, cfg_size, cfg_step, 12000, false) &&
             area(direct, CFG_BASE, cfg, cfg_size, cfg_step, 0, true);
   leave();
-  if (ok)
-    snprintf(message, sizeof message, "OK: ID 0x%04X, flash fino a 0x%05X%s", id, (unsigned)size,
-             has_eeprom ? " (EEPROM non scritta)" : "");
+  unsigned ee_count = 0;
+  for (bool set : ee_set) ee_count += set;
+  if (ok && only_ee)
+    snprintf(message, sizeof message, "OK: ID 0x%04X, EEPROM %u byte (flash non toccata)", id, ee_count);
+  else if (ok)
+    snprintf(message, sizeof message, "OK: ID 0x%04X, flash fino a 0x%05X, EEPROM %u byte", id, (unsigned)size, ee_count);
   return message;
 }

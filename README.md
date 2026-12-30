@@ -28,9 +28,9 @@ Traslatori a MOSFET (BSS138 con pull-up 10k): fronti lenti, partire da `adapter 
 
 ## Programmare un PIC18F (Q43/Q83/Q84, Q10 o K40, LVP)
 
-Aprire `http://<IP della sonda>/`, scegliere la serie (preselezionata: Q10) e caricare il file `.hex`. Collegamenti: PGC = GPIO 4, PGD = GPIO 5, MCLR = GPIO 15, GND; il PIC va alimentato a parte.
+Aprire `http://<IP della sonda>/`, scegliere la serie (preselezionata: Q10) e caricare il file `.hex`. La EEPROM presente nel HEX viene scritta; un HEX con sola EEPROM non cancella il chip. "Leggi EEPROM" scarica i 1024 byte come HEX. Collegamenti: PGC = GPIO 4, PGD = GPIO 5, MCLR = GPIO 15, GND; il PIC va alimentato a parte.
 
-Seguono le specifiche Microchip DS40002137D (Q83/84), DS40001874H (Q10) e DS40001822A (K40); per i Q43 si assume lo stesso protocollo dei Q83/84. Tutto **è provato solo contro un PIC simulato**: provare prima con un chip sacrificabile. Serve LVP attivo e VDD sufficiente per il bulk erase (sopra la soglia di brown-out, circa 2,85 V). EEPROM non scritta. PIC18F più vecchi non supportati.
+Seguono le specifiche Microchip DS40002137D (Q83/84), DS40001874H (Q10) e DS40001822A (K40); per i Q43 si assume lo stesso protocollo dei Q83/84. Tutto **è provato solo contro un PIC simulato**: provare prima con un chip sacrificabile. Serve LVP attivo e VDD sufficiente per il bulk erase (sopra la soglia di brown-out, circa 2,85 V). PIC18F più vecchi non supportati.
 
 ## Uso
 

@@ -210,6 +210,24 @@ void pic_tests() {
   check("Q10 ID utente", le32(sim.pic_mem[0x2000FE]), le32(0x2211));
   check("Q10 config", le32(sim.pic_mem[0x300000]), le32(0xFFEC));
   check("Q10 cancellato", {(uint8_t)sim.pic_mem.count(0x100)}, {0});
+  sim.pic_mem.clear();  // Q10, HEX con sola EEPROM
+  sim.pic_mem[0] = 0x1234;
+  sim.pic_mem[0x310001] = 0x55;
+  std::string ee = hex_record(0, 4, {0, 0x31}) + hex_record(0, 0, {0xAA, 0xFF}) + hex_record(0, 1, {});
+  check("EE scrive", {program(ee, PIC_Q10).compare(0, 2, "OK") == 0}, {1});
+  check("EE valori", le32(sim.pic_mem[0x310000] | sim.pic_mem[0x310001] << 16), le32(0x00FF00AA));
+  check("EE non cancella la flash", le32(sim.pic_mem[0]), le32(0x1234));
+  std::string dump = pic_read_eeprom(PIC_Q10);
+  check("EE letta", {dump.compare(0, 16, ":020000040031C9\n") == 0, dump.compare(16, 13, ":10000000AAFF") == 0}, {1, 1});
+  sim.pic_mem[0x310000] = 0;
+  check("EE rilettura riscrivibile", {program(dump, PIC_Q10).compare(0, 2, "OK") == 0}, {1});
+  check("EE ripristinata", le32(sim.pic_mem[0x310000]), le32(0xAA));
+  check("EE di un'altra serie", {program(ee, PIC_Q43).compare(0, 6, "ERRORE") == 0}, {1});
+  sim.pic_family = PIC_Q43;
+  std::string full = hex_record(0, 0, {1, 2}) + hex_record(0, 4, {0, 0x38}) + hex_record(5, 0, {0x5A}) +
+                     hex_record(0, 1, {});
+  check("Q43 flash + EE", {program(full, PIC_Q43).compare(0, 2, "OK") == 0}, {1});
+  check("Q43 EE", le32(sim.pic_mem[0x380005]), le32(0x5A));
   sim.pic_family = PIC_K40;
   sim.pic_id = 0xFFFF;
   sim.pic_mem[0] = 7;
