@@ -45,6 +45,15 @@ inline int io_ntrst_read() { return digitalRead(PIN_NTRST); }
 inline void io_delay_us(uint32_t us) { delayMicroseconds(us); }
 inline uint32_t io_micros() { return micros(); }
 
+// Step-up di MCLR: PWM a 10 bit e lettura dell'uscita.
+inline void io_hv_pwm(int duty) { ledcWrite(0, duty); }
+inline int io_hv_mv() { return analogReadMilliVolts(PIN_HV_SENSE) * 133 / 33; }
+inline void io_hv_init() {
+  ledcSetup(0, 78000, 10);
+  ledcAttachPin(PIN_HV_PWM, 0);
+  io_hv_pwm(1023);  // tensione minima
+}
+
 // Tutti i pin in alta impedenza.
 inline void io_off() {
   const int pins[] = {PIN_SWCLK, PIN_SWDIO, PIN_TDI, PIN_TDO, PIN_NRESET, PIN_NTRST};

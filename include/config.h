@@ -25,6 +25,10 @@
 #define PIN_NTRST 16
 #define PIN_SWO 17    // UART RX dello SWO
 
+// Step-up per l'alta tensione su MCLR (vedi docs/hardware.md).
+#define PIN_HV_PWM 8    // PWM filtrato verso il piedino FB
+#define PIN_HV_SENSE 9  // uscita dello step-up tramite partitore 100k / 33k
+
 // VTref del target tramite partitore; -1 = non collegato (riporta 3300 mV).
 #define PIN_VTREF -1
 #define VTREF_DIVIDER 2

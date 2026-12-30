@@ -15,5 +15,7 @@ int io_nreset_read();
 int io_ntrst_read();
 inline void io_delay_us(uint32_t) {}
 uint32_t io_micros();
+void io_hv_pwm(int duty);
+int io_hv_mv();
 void io_off();
 void io_setup(bool jtag);

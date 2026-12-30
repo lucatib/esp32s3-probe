@@ -164,11 +164,13 @@ const char PAGE[] =
     "<meta charset=utf-8><h3>Programmatore PIC18F</h3>"
     "<form method=post action=/program enctype=multipart/form-data>"
     "<select name=fam><option value=q10>Q10<option value=q43>Q43 / Q83 / Q84<option value=k40>K40</select> "
+    "<label><input type=checkbox name=hv value=1>Alta tensione</label> "
     "<input type=file name=hex accept=.hex> <button>Programma</button> "
-    "<button formaction=/eeprom formmethod=get>Leggi EEPROM</button></form>"
-    "<p><a href=/id>Leggi ID</a>";
+    "<button formaction=/eeprom formmethod=get>Leggi EEPROM</button> "
+    "<button formaction=/id formmethod=get>Leggi ID</button></form>";
 
 PicFamily web_family() {
+  pic_set_hv(web.arg("hv") == "1");
   return web.arg("fam") == "q43" ? PIC_Q43 : web.arg("fam") == "k40" ? PIC_K40 : PIC_Q10;
 }
 
@@ -176,6 +178,7 @@ void web_setup() {
   web.on("/", [] { web.send(200, "text/html", PAGE); });
   web.on("/id", [] {
     if (mode != IDLE) return web.send(409, "text/plain", "debug in corso");
+    web_family();  // applica la scelta dell'alta tensione
     char t[16];
     snprintf(t, sizeof t, "ID 0x%04X", pic_device_id());
     web.send(200, "text/plain", t);
@@ -250,6 +253,7 @@ uint16_t plat_target_mv() {
 void setup() {
   Serial.begin(115200);
   io_off();
+  io_hv_init();
   start_wifi();
   uint8_t mac[6];
   WiFi.macAddress(mac);

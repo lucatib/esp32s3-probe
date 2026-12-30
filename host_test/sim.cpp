@@ -85,12 +85,18 @@ struct Pic {
   uint8_t cmd = 0;
 } pic;
 
+int rail_mv() {
+  if (sim.hv_hw == 0) return 0;
+  if (sim.hv_hw == 2) return 9000;
+  return 3000 + (1023 - sim.hv_duty) * 9;
+}
+
 void pic_edge(int level) {
   if (level) {
     if (pic.state == 3) w.target = (pic.out >> (23 - pic.bits)) & 1;
     return;
   }
-  if (sim.nreset) return;
+  if (sim.nreset && rail_mv() < 7900) return;
   pic.shift = pic.shift << 1 | (w.host_drives ? w.host_out : 0);
   pic.bits++;
   if (pic.state == 0) {
@@ -231,8 +237,14 @@ void io_dio_dir(bool output) { w.host_drives = output; }
 int io_dio_in() { return w.host_drives ? w.host_out : w.target >= 0 ? w.target : 1; }
 void io_tdi(int level) { w.tdi = level; }
 int io_tdo() { return w.jtag ? w.bypass : 1; }
+void io_hv_pwm(int duty) { sim.hv_duty = duty; }
+int io_hv_mv() { return rail_mv(); }
 void io_nreset(int level) {
   if (!level && sim.nreset) pic = Pic();
+  if (level && !sim.nreset) {
+    if (rail_mv() > sim.hv_peak) sim.hv_peak = rail_mv();
+    if (rail_mv() >= 7900) pic = Pic(), pic.state = 1;  // ingresso HVP
+  }
   sim.nreset = level;
 }
 void io_ntrst(int) {}

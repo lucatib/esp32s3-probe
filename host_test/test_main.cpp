@@ -192,6 +192,18 @@ void pic_tests() {
   sim_reset();
   sim.pic = true;
   check("PIC ID", le32(pic_device_id()), le32(0x6980));
+  pic_set_hv(true);
+  check("HVP ID", le32(pic_device_id()), le32(0x6980));
+  check("HVP tensione", {sim.hv_peak >= 8500 && sim.hv_peak <= 9000, sim.hv_duty == 1023}, {1, 1});
+  std::string hv = hex_record(0, 0, {1, 2}) + hex_record(0, 1, {});
+  check("HVP programma", {program(hv).compare(0, 2, "OK") == 0}, {1});
+  sim.hv_hw = 0;
+  check("HVP senza step-up", {program(hv).find("alta tensione") != std::string::npos}, {1});
+  sim.hv_hw = 2;
+  check("HVP step-up fisso", le32(pic_device_id()), le32(0));
+  pic_set_hv(false);
+  sim.hv_hw = 1;
+  sim.pic_mem.clear();
   sim.pic_mem[0x100] = 0x1234;  // deve sparire con il bulk erase
   std::string hex = hex_record(0, 0, {1, 2, 3, 4, 5}) + hex_record(0, 4, {0, 0x30}) +
                     hex_record(0, 0, {0xEC, 0xFF}) + hex_record(0, 1, {});

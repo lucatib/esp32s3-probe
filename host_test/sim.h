@@ -12,6 +12,9 @@ struct Sim {
   uint32_t mem[64] = {0};
   int nreset = 1;
   int protocol_errors = 0;
+  int hv_hw = 1;    // 1 = step-up comandabile, 0 = assente, 2 = fisso a 9 V
+  int hv_duty = 1023;
+  int hv_peak = 0;  // tensione massima arrivata su MCLR
   bool pic = false;  // al posto del target ARM c'è un PIC18
   PicFamily pic_family = PIC_K40;
   uint16_t pic_id = 0x6980;

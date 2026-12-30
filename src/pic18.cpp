@@ -70,18 +70,50 @@ void write_word(bool direct, uint32_t addr, uint16_t data, uint32_t wait_us) {
   io_delay_us(wait_us);
 }
 
-void enter() {
+bool use_hv;
+
+// Uscita dello step-up: bassa (circa VDD del target) oppure 8,5 V. Il PWM
+// agisce al contrario: duty massimo = tensione minima.
+bool hv_rail(bool high) {
+  io_hv_pwm(1023);
+  if (!high) return true;
+  io_delay_us(5000);
+  // Già alta al minimo: il PWM non sta comandando lo step-up.
+  if (io_hv_mv() >= 7000) return false;
+  for (int duty = 1019; duty >= 0; duty -= 4) {
+    io_hv_pwm(duty);
+    io_delay_us(2000);
+    int mv = io_hv_mv();
+    if (mv > PIC_HV_MAX_MV) break;
+    if (mv >= PIC_HV_TARGET_MV) return true;
+  }
+  io_hv_pwm(1023);
+  return false;
+}
+
+bool enter() {
   io_set_clock(500000);
   io_setup(false);
   io_clk(0);
   io_dio_out(0);
   io_nreset(0);
   io_delay_us(1000);
-  send_bits(0x4D434850, 32);  // "MCHP"
+  if (use_hv) {  // nessuna chiave: basta portare MCLR all'alta tensione
+    if (!hv_rail(true)) return false;
+    io_nreset(1);
+  } else {
+    send_bits(0x4D434850, 32);  // "MCHP"
+  }
   io_delay_us(1000);
+  return true;
 }
 
 void leave() {
+  if (use_hv) {
+    io_nreset(0);
+    hv_rail(false);
+    io_delay_us(5000);  // l'uscita si scarica prima di rilasciare MCLR
+  }
   io_off();  // rilascia MCLR: il PIC riparte
 }
 
@@ -179,6 +211,8 @@ void record() {
 
 }  // namespace
 
+void pic_set_hv(bool on) { use_hv = on; }
+
 void pic_hex_begin() {
   memset(flash, 0xFF, sizeof flash);
   memset(ids, 0xFF, sizeof ids);
@@ -205,8 +239,7 @@ void pic_hex_feed(const char *data, size_t n) {
 }
 
 uint16_t pic_device_id() {
-  enter();
-  uint16_t id = read_word(DEVID);
+  uint16_t id = enter() ? read_word(DEVID) : 0;
   leave();
   return id;
 }
@@ -214,8 +247,7 @@ uint16_t pic_device_id() {
 const char *pic_read_eeprom(PicFamily family) {
   static char hex[3000];
   uint32_t base = family == PIC_Q43 ? EE_Q : EE_K;
-  enter();
-  uint16_t id = read_word(DEVID);
+  uint16_t id = enter() ? read_word(DEVID) : 0;
   if (id == 0 || id == 0xFFFF) {
     leave();
     return nullptr;
@@ -243,7 +275,10 @@ const char *pic_program(PicFamily family) {
     if (cfg[i] != 0xFF) return "ERRORE: configurazione da Q43/Q83/Q84";
   if (ee_base && ee_base != (q43 ? EE_Q : EE_K)) return "ERRORE: EEPROM di un'altra serie";
   bool only_ee = ee_base && !has_other;  // niente bulk erase: le altre aree restano
-  enter();
+  if (!enter()) {
+    leave();
+    return "ERRORE: alta tensione non raggiunta";
+  }
   uint16_t id = read_word(DEVID);
   if (id == 0 || id == 0xFFFF) {  // non cancellare senza un chip che risponde
     leave();

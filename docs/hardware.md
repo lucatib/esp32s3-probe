@@ -15,18 +15,41 @@ GPIO15 → lato LV. LV = 3,3 V, HV = uscita dello step-up, lato HV → MCLR.
   stesso modulo, quei pin salirebbero alla tensione di programmazione.
 - **Pull-up.** Il pull-up da 10k del modulo contro un 10k del target verso 5 V
   porta MCLR a soli 7 V. Aggiungere 1k tra il canale HV e HV (circa 8,7 V).
-- **All'accensione MCLR è alto**, quindi alla tensione dello step-up.
+- **Con GPIO15 rilasciato MCLR segue l'uscita dello step-up.**
 
-## Alta tensione: modulo MT3608
+## Alta tensione: MT3608 comandato dall'S3
 
-Regolare il trimmer con il multimetro a 8,5–9 V **prima** di collegarlo
-(valore da controllare sul datasheet del PIC usato).
+Alimentare l'MT3608 da VDD del target (a PWM massimo l'uscita è circa VDD - 0,3 V).
 
-Con uscita fissa MCLR alto è sempre a 9 V: per far girare il PIC va scollegato.
-Per comandare la tensione dall'S3 serve una modifica al piedino FB del modulo
-(non progettata). Un boost non scende sotto la sua tensione di ingresso.
+```
+GPIO8 ──┬── 1k ──┬── 10k ── FB (piedino 3 del chip MT3608)
+        │        │
+       10k      1µF
+        │        │
+      3V3 S3    GND
+
+OUT+ ── 100k ──┬── GPIO9
+               ├── 33k ── GND
+               └── 100nF ── GND
+OUT+ ── HV del modulo BSS138
+```
+
+Il 10k verso 3V3 tiene bassa l'uscita finché il firmware non parte.
+
+**Taratura, con MCLR scollegato dal target:** mettere il punto tra 1k e 10k a GND
+(ponticello sul condensatore), regolare il trimmer a 9,0 V, togliere il ponticello.
+Senza ponticello e con l'S3 acceso l'uscita deve scendere verso VDD. Se resta
+sopra 3,6 V con VDD a 3,3 V, ridurre il 10k verso FB.
+
+- Collegare MCLR al target solo con la sonda alimentata: a S3 spento l'uscita
+  torna al valore del trimmer.
+- Il PWM agisce al contrario: più duty, meno tensione.
 
 ## Firmware
 
-Oggi fa solo la programmazione in bassa tensione (LVP), che non richiede lo
-step-up. La sequenza in alta tensione non è implementata.
+LVP di default, senza step-up. Con "Alta tensione" nella pagina web il firmware
+alza l'uscita fino a 8,5 V leggendo GPIO9, porta lì MCLR e alla fine la riabbassa.
+Si ferma con un errore se la tensione non arriva o non è comandabile.
+
+Valori e sequenza HVP (soglie 8,5 e 9 V in `src/pic18.h`) sono da controllare sul
+datasheet del PIC usato. Niente è provato su hardware.
