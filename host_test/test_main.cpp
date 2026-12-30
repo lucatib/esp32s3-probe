@@ -172,11 +172,11 @@ std::string hex_record(uint32_t addr, int type, Bytes data) {
   return s + "\r\n";
 }
 
-std::string program(const std::string &hex, bool q = false) {
+std::string program(const std::string &hex, PicFamily family = PIC_K40) {
   pic_hex_begin();
   for (size_t i = 0; i < hex.size(); i += 7)  // a pezzi, come un upload
     pic_hex_feed(hex.data() + i, std::min<size_t>(7, hex.size() - i));
-  return pic_program(q);
+  return pic_program(family);
 }
 
 void pic_tests() {
@@ -192,16 +192,25 @@ void pic_tests() {
   check("PIC config", le32(sim.pic_mem[0x300000]), le32(0xFFEC));
   check("PIC cancellato", {(uint8_t)sim.pic_mem.count(0x100)}, {0});
   check("HEX errato", {program(":0100000000FE\n").compare(0, 6, "ERRORE") == 0}, {1});
-  sim.pic_q = true;  // serie Q: configurazione a byte fino a 0x300022
+  sim.pic_family = PIC_Q43;  // configurazione a byte fino a 0x300022
   sim.pic_mem[0x100] = 0x1234;
   std::string q = hex_record(0, 0, {1, 2}) + hex_record(0, 4, {0, 0x30}) +
                   hex_record(0x21, 0, {0xA5}) + hex_record(0, 1, {});
-  check("Q programma", {program(q, true).compare(0, 2, "OK") == 0}, {1});
+  check("Q programma", {program(q, PIC_Q43).compare(0, 2, "OK") == 0}, {1});
   check("Q flash", le32(sim.pic_mem[0]), le32(0x0201));
   check("Q config", le32(sim.pic_mem[0x300021]), le32(0xA5));
   check("Q cancellato", {(uint8_t)sim.pic_mem.count(0x100)}, {0});
   check("config Q su K40", {program(q).compare(0, 6, "ERRORE") == 0}, {1});
-  sim.pic_q = false;
+  sim.pic_family = PIC_Q10;  // ID utente fino a 0x2000FF, config a parole
+  sim.pic_mem[0x100] = 0x1234;
+  std::string q10 = hex_record(0, 0, {1, 2}) + hex_record(0, 4, {0, 0x20}) + hex_record(0xFE, 0, {0x11, 0x22}) +
+                    hex_record(0, 4, {0, 0x30}) + hex_record(0, 0, {0xEC, 0xFF}) + hex_record(0, 1, {});
+  check("Q10 programma", {program(q10, PIC_Q10).compare(0, 2, "OK") == 0}, {1});
+  check("Q10 flash", le32(sim.pic_mem[0]), le32(0x0201));
+  check("Q10 ID utente", le32(sim.pic_mem[0x2000FE]), le32(0x2211));
+  check("Q10 config", le32(sim.pic_mem[0x300000]), le32(0xFFEC));
+  check("Q10 cancellato", {(uint8_t)sim.pic_mem.count(0x100)}, {0});
+  sim.pic_family = PIC_K40;
   sim.pic_id = 0xFFFF;
   sim.pic_mem[0] = 7;
   program(hex);
