@@ -158,11 +158,12 @@ void serve_swo_raw() {
 }
 
 WebServer web(80);
-String pic_result;
+bool pic_file;
 
 const char PAGE[] =
-    "<meta charset=utf-8><h3>Programmatore PIC18F (K40)</h3>"
+    "<meta charset=utf-8><h3>Programmatore PIC18F</h3>"
     "<form method=post action=/program enctype=multipart/form-data>"
+    "<select name=fam><option value=q>Q43 / Q83 / Q84<option value=k40>K40</select> "
     "<input type=file name=hex accept=.hex> <button>Cancella e programma</button></form>"
     "<p><a href=/id>Leggi ID</a>";
 
@@ -177,14 +178,17 @@ void web_setup() {
   web.on(
       "/program", HTTP_POST,
       [] {
-        web.send(200, "text/plain; charset=utf-8", pic_result.length() ? pic_result : String("ERRORE: nessun file"));
-        pic_result = "";
+        const char *r = !pic_file ? "ERRORE: nessun file"
+                        : mode != IDLE ? "ERRORE: debug in corso"
+                                       : pic_program(web.arg("fam") != "k40");
+        pic_file = false;
+        web.send(200, "text/plain; charset=utf-8", r);
       },
       [] {
         HTTPUpload &up = web.upload();
         if (up.status == UPLOAD_FILE_START) pic_hex_begin();
         if (up.status == UPLOAD_FILE_WRITE) pic_hex_feed((const char *)up.buf, up.currentSize);
-        if (up.status == UPLOAD_FILE_END) pic_result = mode == IDLE ? pic_program() : "ERRORE: debug in corso";
+        if (up.status == UPLOAD_FILE_END) pic_file = true;
       });
   web.begin();
 }

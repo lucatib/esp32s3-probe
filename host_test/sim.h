@@ -12,6 +12,7 @@ struct Sim {
   int nreset = 1;
   int protocol_errors = 0;
   bool pic = false;  // al posto del target ARM c'è un PIC18
+  bool pic_q = false;
   uint16_t pic_id = 0x6980;
   std::map<uint32_t, uint16_t> pic_mem;
 };

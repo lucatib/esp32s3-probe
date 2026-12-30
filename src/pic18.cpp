@@ -7,12 +7,12 @@
 
 namespace {
 
-enum : uint8_t { LOAD_PC = 0x80, LOAD_DATA = 0x00, PROGRAM = 0xE0, READ = 0xFC, BULK_ERASE = 0x18 };
+enum : uint8_t { LOAD_PC = 0x80, LOAD_DATA = 0x00, PROGRAM = 0xE0, PROGRAM_Q = 0xC0, READ = 0xFC, BULK_ERASE = 0x18 };
 
 constexpr uint32_t FLASH_MAX = 128 * 1024;
 constexpr uint32_t ID_BASE = 0x200000, CFG_BASE = 0x300000, DEVID = 0x3FFFFE;
 
-uint8_t flash[FLASH_MAX], ids[16], cfg[12];
+uint8_t flash[FLASH_MAX], ids[64], cfg[35];
 uint32_t flash_end, upper;
 char line[600], message[96];
 size_t line_len;
@@ -52,12 +52,17 @@ uint16_t read_word(uint32_t addr) {
   return v >> 1;
 }
 
-void write_word(uint32_t addr, uint16_t data, uint32_t wait_us) {
+void write_word(bool q, uint32_t addr, uint16_t data, uint32_t wait_us) {
   command(LOAD_PC);
   payload(addr);
-  command(LOAD_DATA);
-  payload(data);
-  command(PROGRAM);
+  if (q) {  // il dato viaggia con il comando di scrittura
+    command(PROGRAM_Q);
+    payload(data);
+  } else {
+    command(LOAD_DATA);
+    payload(data);
+    command(PROGRAM);
+  }
   io_delay_us(wait_us);
 }
 
@@ -76,14 +81,15 @@ void leave() {
   io_off();  // rilascia MCLR: il PIC riparte
 }
 
-// Scrive (verify = false) o confronta una zona, a parole di 16 bit.
-bool area(uint32_t base, const uint8_t *data, uint32_t size, uint32_t wait_us, bool verify) {
-  for (uint32_t i = 0; i < size; i += 2) {
-    uint16_t w = data[i] | data[i + 1] << 8;
-    if (w == 0xFFFF) continue;  // già cancellata
+// Scrive (verify = false) o confronta una zona, a parole (step 2) o byte (1).
+bool area(bool q, uint32_t base, const uint8_t *data, uint32_t size, uint32_t step, uint32_t wait_us, bool verify) {
+  for (uint32_t i = 0; i < size; i += step) {
+    uint16_t blank = step == 2 ? 0xFFFF : 0xFF;
+    uint16_t w = step == 2 ? data[i] | data[i + 1] << 8 : data[i];
+    if (w == blank) continue;  // già cancellata
     if (!verify) {
-      write_word(base + i, w, wait_us);
-    } else if (read_word(base + i) != w) {
+      write_word(q, base + i, w, wait_us);
+    } else if ((read_word(base + i) & blank) != w) {
       snprintf(message, sizeof message, "ERRORE verifica a 0x%06X", (unsigned)(base + i));
       return false;
     }
@@ -130,7 +136,7 @@ void record() {
       ids[addr - ID_BASE] = v;
     } else if (addr - CFG_BASE < sizeof cfg) {
       cfg[addr - CFG_BASE] = v;
-    } else if (addr >= 0x310000 && addr < 0x310400) {
+    } else if (addr - 0x310000 < 0x400 || addr - 0x380000 < 0x400) {  // K40, Q
       has_eeprom = true;
     } else {
       hex_error = "indirizzo fuori dalla memoria del PIC18";
@@ -170,13 +176,15 @@ uint16_t pic_device_id() {
   return id;
 }
 
-const char *pic_program() {
+const char *pic_program(bool q) {
   if (!hex_error && line_len) record();  // ultima riga senza a capo
   line_len = 0;
   if (hex_error || !hex_done) {
     snprintf(message, sizeof message, "ERRORE HEX: %s", hex_error ? hex_error : "manca il record finale");
     return message;
   }
+  for (size_t i = 12; !q && i < sizeof cfg; i++)
+    if (cfg[i] != 0xFF) return "ERRORE: configurazione da serie Q, non K40";
   enter();
   uint16_t id = read_word(DEVID);
   if (id == 0 || id == 0xFFFF) {  // non cancellare senza un chip che risponde
@@ -184,14 +192,18 @@ const char *pic_program() {
     return "ERRORE: nessun PIC risponde";
   }
   command(LOAD_PC);
-  payload(CFG_BASE);  // da qui il bulk erase prende flash, ID e configurazione
+  payload(CFG_BASE);  // K40: da qui il bulk erase prende flash, ID e config
   command(BULK_ERASE);
+  if (q) payload(0x0E);  // flash, ID, config; la EEPROM resta
   io_delay_us(30000);
   uint32_t size = (flash_end + 1) & ~1u;
+  uint32_t flash_wait = q ? 100 : 3000, id_wait = q ? 100 : 12000, cfg_step = q ? 1 : 2;
+  uint32_t cfg_size = q ? sizeof cfg : 12;
   // La configurazione va per ultima: potrebbe attivare la protezione lettura.
-  bool ok = area(0, flash, size, 3000, false) && area(0, flash, size, 0, true) &&
-            area(ID_BASE, ids, sizeof ids, 12000, false) && area(ID_BASE, ids, sizeof ids, 0, true) &&
-            area(CFG_BASE, cfg, sizeof cfg, 12000, false) && area(CFG_BASE, cfg, sizeof cfg, 0, true);
+  bool ok = area(q, 0, flash, size, 2, flash_wait, false) && area(q, 0, flash, size, 2, 0, true) &&
+            area(q, ID_BASE, ids, sizeof ids, 2, id_wait, false) && area(q, ID_BASE, ids, sizeof ids, 2, 0, true) &&
+            area(q, CFG_BASE, cfg, cfg_size, cfg_step, 12000, false) &&
+            area(q, CFG_BASE, cfg, cfg_size, cfg_step, 0, true);
   leave();
   if (ok)
     snprintf(message, sizeof message, "OK: ID 0x%04X, flash fino a 0x%05X%s", id, (unsigned)size,

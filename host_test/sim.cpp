@@ -98,16 +98,20 @@ void pic_edge(int level) {
   } else if (pic.state == 1 && pic.bits == 8) {
     pic.cmd = pic.shift;
     pic.bits = 0;
-    if (pic.cmd == 0x80 || pic.cmd == 0x00) pic.state = 2;
+    if (pic.cmd == 0x80 || pic.cmd == 0x00 || (sim.pic_q && (pic.cmd == 0xC0 || pic.cmd == 0x18))) pic.state = 2;
     if (pic.cmd == 0xFC) {
       uint16_t v = pic.pc == 0x3FFFFE ? sim.pic_id : sim.pic_mem.count(pic.pc) ? sim.pic_mem[pic.pc] : 0xFFFF;
       pic.out = (uint32_t)v << 1;
       pic.state = 3;
     }
     if (pic.cmd == 0xE0) sim.pic_mem[pic.pc] = pic.latch;
-    if (pic.cmd == 0x18) sim.pic_mem.clear();
+    if (pic.cmd == 0x18 && !sim.pic_q) sim.pic_mem.clear();
   } else if (pic.state == 2 && pic.bits == 24) {
-    (pic.cmd == 0x80 ? pic.pc : pic.latch) = (pic.shift >> 1) & 0x3FFFFF;
+    uint32_t v = (pic.shift >> 1) & 0x3FFFFF;
+    if (pic.cmd == 0x80) pic.pc = v;
+    else pic.latch = v;
+    if (pic.cmd == 0xC0) sim.pic_mem[pic.pc] = v;
+    if (pic.cmd == 0x18 && v == 0x0E) sim.pic_mem.clear();
     pic.state = 1;
     pic.bits = 0;
   } else if (pic.state == 3 && pic.bits == 24) {
