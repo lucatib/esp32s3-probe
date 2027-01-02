@@ -1,0 +1,8 @@
+*.kicad_prl
+*-backups/
+*.rpt
+*.drc.json
+.history/
+fp-info-cache
+~*
+*.lck
