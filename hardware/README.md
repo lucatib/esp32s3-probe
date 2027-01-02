@@ -14,10 +14,10 @@ ERC e DRC a zero. **Non prodotta né provata.**
 
 ## Da controllare prima di ordinare il PCB
 
-Queste misure e piedinature sono presunte, non lette dai moduli veri:
+Queste misure e piedinature sono presunte (della HW-221 è confermato l'ordine dei piedini):
 
 | Modulo | Supposto |
 |---|---|
 | ESP32-S3 DevKitC-1 | due file da 22, distanti 22,86 mm (alcuni cloni 25,4) |
-| HW-221 (J3, J4) | file da 10 distanti 15,24 mm; lato A: VA, A1-A8, OE; lato B: VB, B1-B8, GND |
+| HW-221 (J3, J4) | file da 10 distanti 12,7 mm (stimati da una foto, col chip come riferimento); lato A: VA, A1-A8, OE; lato B: VB, B1-B8, GND |
 | BSS138 (J7, J8) | file da 6 distanti 10,16 mm; LV1, LV2, LV, GND, LV3, LV4 e lo stesso per HV |
